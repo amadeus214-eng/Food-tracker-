@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Food Tracker</title>
+<script src="https://unpkg.com/quagga@0.12.1/dist/quagga.min.js"></script>
+<style>
+:root {
+  --bg:#0f172a;
+  --card:#1e293b;
+  --accent:#22c55e;
+  --text:#e5e7eb;
+}
+body {
+  margin:0;
+  font-family:system-ui;
+  background:var(--bg);
+  color:var(--text);
+}
+.container {
+  max-width:480px;
+  margin:auto;
+  padding:15px;
+}
+.card {
+  background:var(--card);
+  padding:15px;
+  border-radius:14px;
+  margin-bottom:15px;
+}
+input, button {
+  width:100%;
+  padding:12px;
+  margin-top:6px;
+  border-radius:10px;
+  border:none;
+  font-size:16px;
+}
+input {
+  background:#020617;
+  color:white;
+}
+button {
+  background:var(--accent);
+  font-weight:bold;
+}
+.bar {
+  height:20px;
+  background:#020617;
+  border-radius:10px;
+  overflow:hidden;
+}
+.fill {
+  height:100%;
+  background:var(--accent);
+}
+small {
+  color:#94a3b8;
+}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>🍽 Food Tracker</h1>
+
+<div class="card">
+<h2>Tagesziel</h2>
+<input id="goalCalories" placeholder="Kalorien">
+<input id="goalProtein" placeholder="Eiweiß (g)">
+<button onclick="saveGoal()">Ziel speichern</button>
+</div>
+
+<div class="card">
+<h2>Manuell hinzufügen</h2>
+<input id="foodName" placeholder="Lebensmittel">
+<input id="foodCalories" placeholder="kcal / 100g">
+<input id="foodProtein" placeholder="Protein / 100g">
+<input id="portion" placeholder="Portion (g)">
+<button onclick="addManual()">Hinzufügen</button>
+</div>
+
+<div class="card">
+<h2>Barcode scannen</h2>
+<div id="scanner"></div>
+<button onclick="startScanner()">Scanner starten</button>
+<small>Funktioniert nach dem Hochladen (HTTPS)</small>
+</div>
+
+<div class="card">
+<h2>Fortschritt heute</h2>
+<div id="progress"></div>
+</div>
+
+<div class="card">
+<h2>Wochenübersicht</h2>
+<pre id="week"></pre>
+</div>
+</div>
+
+<script>
+const today = new Date().toISOString().split("T")[0];
+
+function loadData() {
+  return JSON.parse(localStorage.getItem("foodData") || "{}");
+}
+function saveData(data) {
+  localStorage.setItem("foodData", JSON.stringify(data));
+}
+
+function saveGoal() {
+  const data = loadData();
+  data[today] = data[today] || { foods: [] };
+  data[today].goal = {
+    calories:+goalCalories.value,
+    protein:+goalProtein.value
+  };
+  saveData(data);
+  render();
+}
+
+function addManual() {
+  const data = loadData();
+  data[today] = data[today] || { foods: [] };
+  const factor = portion.value / 100;
+  data[today].foods.push({
+    calories: foodCalories.value * factor,
+    protein: foodProtein.value * factor
+  });
+  saveData(data);
+  render();
+}
+
+function startScanner() {
+  Quagga.init({
+    inputStream:{
+      type:"LiveStream",
+      target:"#scanner",
+      constraints:{ facingMode:"environment" }
+    },
+    decoder:{ readers:["ean_reader"] }
+  }, () => Quagga.start());
+
+  Quagga.onDetected(async d => {
+    Quagga.stop();
+    const code = d.codeResult.code;
+    const res = await fetch(`https://world.openfoodfacts.org/api/v0/product/${code}.json`);
+    const j = await res.json();
+    foodName.value = j.product.product_name || "";
+    foodCalories.value = j.product.nutriments.energy_kcal_100g || 0;
+    foodProtein.value = j.product.nutriments.proteins_100g || 0;
+  });
+}
+
+function render() {
+  const data = loadData();
+  const day = data[today];
+  if (!day || !day.goal) return;
+
+  const sum = day.foods.reduce((a,f)=>({
+    calories:a.calories+f.calories,
+    protein:a.protein+f.protein
+  }),{calories:0,protein:0});
+
+  progress.innerHTML = `
+    Kalorien ${Math.round(sum.calories)} / ${day.goal.calories}
+    <div class="bar"><div class="fill" style="width:${Math.min(sum.calories/day.goal.calories*100,100)}%"></div></div>
+    Eiweiß ${Math.round(sum.protein)} / ${day.goal.protein} g
+    <div class="bar"><div class="fill" style="width:${Math.min(sum.protein/day.goal.protein*100,100)}%"></div></div>
+  `;
+
+  let out = "";
+  for (let i=0;i<7;i++) {
+    const d = new Date();
+    d.setDate(d.getDate()-i);
+    const key = d.toISOString().split("T")[0];
+    if (data[key]) {
+      const s = data[key].foods.reduce((a,f)=>a+f.calories,0);
+      out += key + ": " + Math.round(s) + " kcal\n";
+    }
+  }
+  week.textContent = out;
+}
+
+render();
+</script>
+</body>
+</html>
